@@ -1,0 +1,655 @@
+import React, { useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Activity,
+  ArrowRight,
+  Box,
+  Check,
+  ChevronRight,
+  CircleDot,
+  Clock,
+  Download,
+  FileText,
+  FolderGit2,
+  GitBranch,
+  History,
+  Layers,
+  Menu,
+  Plus,
+  ScanLine,
+  Settings,
+  Shield,
+  ShieldAlert,
+  Sun,
+  Terminal,
+  X,
+} from "lucide-react";
+import "./style.css";
+
+type Finding = {
+  id: string;
+  title: string;
+  category: string;
+  severity: string;
+  path: string;
+  line: number;
+  evidence: string;
+  fix: string;
+  impact: string;
+  cwe: string;
+  classification: string;
+};
+type Audit = {
+  id: string;
+  repo: string;
+  branch: string;
+  sha: string;
+  date: string;
+  status: string;
+  stage: string;
+  files: number;
+  inventory: number;
+  skipped: number;
+  limited: boolean;
+  controls: string[];
+  findings: Finding[];
+};
+type Session = {
+  githubReady: boolean;
+  user: string | null;
+  provider: string;
+  model: string;
+};
+type Repo = { name: string; branch: string; training?: boolean };
+const nav = [
+  ["Overview", Activity],
+  ["New audit", ScanLine],
+  ["Repositories", FolderGit2],
+  ["Audit history", History],
+  ["Reports", FileText],
+  ["Settings", Settings],
+] as const;
+async function api<T>(
+  path: string,
+  method = "GET",
+  body?: unknown,
+): Promise<T> {
+  const r = await fetch("/api/" + path, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!r.ok) {
+    const message = await r.json().catch(() => ({}));
+    throw Error(message.error || "Request failed (" + r.status + ")");
+  }
+  return r.status === 204 ? (undefined as T) : r.json();
+}
+function exportReport(a: Audit) {
+  const url = URL.createObjectURL(
+    new Blob([JSON.stringify(a, null, 2)], { type: "application/json" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "cybershield-" + a.sha.slice(0, 8) + ".json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function App() {
+  const [page, go] = useState("Overview"),
+    [mobile, menu] = useState(false),
+    [light, theme] = useState(localStorage.getItem("theme") === "light");
+  const [session, sessionSet] = useState<Session>(),
+    [health, healthSet] = useState<Record<string, string>>({}),
+    [audits, setAudits] = useState<Audit[]>([]),
+    [repos, setRepos] = useState<Repo[]>([]);
+  const [repo, setRepo] = useState(""),
+    [branches, setBranches] = useState<string[]>([]),
+    [branch, setBranch] = useState(""),
+    [commits, setCommits] = useState<{ sha: string; title: string }[]>([]),
+    [sha, setSha] = useState("");
+  const [id, select] = useState(""),
+    [error, err] = useState(""),
+    [busy, lock] = useState(false),
+    [language, lang] = useState("English"),
+    [consent, allow] = useState(false),
+    [answers, setAnswers] = useState<Record<string, string>>({});
+  const refresh = async () => setAudits(await api<Audit[]>("audits"));
+  useEffect(() => {
+    (async () => {
+      const s = await api<Session>("session");
+      sessionSet(s);
+      await Promise.all([
+        refresh(),
+        api<Record<string, string>>("health").then(healthSet),
+        api<Repo[]>("repos").then((v) => {
+          setRepos(v);
+          setRepo(v[0]?.name || "");
+        }),
+      ]);
+    })().catch((e) => err(e.message));
+  }, []);
+  useEffect(() => {
+    if (!audits.some((a) => a.status === "running")) return;
+    const t = setInterval(() => refresh().catch((e) => err(e.message)), 1000);
+    return () => clearInterval(t);
+  }, [audits]);
+  useEffect(() => {
+    let live = true;
+    setBranches([]);
+    setBranch("");
+    setCommits([]);
+    setSha("");
+    if (repo)
+      api<string[]>("refs?repo=" + encodeURIComponent(repo))
+        .then((v) => {
+          if (live) {
+            setBranches(v);
+            setBranch(
+              v.includes(repos.find((r) => r.name === repo)?.branch || "")
+                ? repos.find((r) => r.name === repo)!.branch
+                : v[0] || "",
+            );
+          }
+        })
+        .catch((e) => {
+          if (live) err(e.message);
+        });
+    return () => {
+      live = false;
+    };
+  }, [repo, repos]);
+  useEffect(() => {
+    let live = true;
+    setCommits([]);
+    setSha("");
+    if (branch)
+      api<{ sha: string; title: string }[]>(
+        "refs?" + new URLSearchParams({ repo, branch }),
+      )
+        .then((v) => {
+          if (live) {
+            setCommits(v);
+            setSha(v[0]?.sha || "");
+          }
+        })
+        .catch((e) => {
+          if (live) err(e.message);
+        });
+    return () => {
+      live = false;
+    };
+  }, [repo, branch]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = light ? "light" : "dark";
+    localStorage.setItem("theme", light ? "light" : "dark");
+  }, [light]);
+  const navigate = (p: string) => {
+    go(p);
+    menu(false);
+    err("");
+  };
+  const act = async (fn: () => Promise<void>) => {
+    lock(true);
+    err("");
+    try {
+      await fn();
+    } catch (e) {
+      err((e as Error).message);
+    } finally {
+      lock(false);
+    }
+  };
+  const latest = audits.find((a) => a.status === "complete"),
+    chosen = audits.find((a) => a.id === id);
+  const open = (a: Audit) => {
+    select(a.id);
+    navigate("Audit report");
+  };
+  function list(items: Audit[]) {
+    return items.length ? (
+      <div>
+        {items.map((a) => (
+          <button className="row" key={a.id} onClick={() => open(a)}>
+            <FolderGit2 />
+            <span>
+              <b>{a.repo}</b>
+              <small>
+                {a.branch} · {a.sha.slice(0, 7)} ·{" "}
+                {new Date(a.date).toLocaleString()}
+              </small>
+            </span>
+            <em>{a.status}</em>
+            <ChevronRight size={16} />
+          </button>
+        ))}
+      </div>
+    ) : (
+      <div className="empty">
+        <Layers />
+        <b>No audits yet</b>
+        <p>Run an audit to see commit-level findings here.</p>
+      </div>
+    );
+  }
+  const newBtn = (
+    <button className="primary" onClick={() => navigate("New audit")}>
+      <Plus size={17} /> New audit
+    </button>
+  );
+  return (
+    <div className="shell">
+      <aside className={mobile ? "shown" : ""}>
+        <div className="brand">
+          <img src="/shield.png" alt="" />
+          <div>
+            <strong>NEXUS</strong>
+            <small>CyberShield AI</small>
+          </div>
+        </div>
+        <label>WORKSPACE</label>
+        <nav>
+          {nav.map(([p, I]) => (
+            <button
+              className={page === p ? "active" : ""}
+              key={p}
+              onClick={() => navigate(p)}
+            >
+              <I size={18} />
+              {p}
+            </button>
+          ))}
+        </nav>
+        <div className="asideBottom">
+          <Terminal size={18} />
+          <span>
+            Local workspace<small>{session?.user || "Training access"}</small>
+          </span>
+        </div>
+      </aside>
+      <main>
+        <header>
+          <button
+            className="mobile"
+            aria-label="Toggle navigation"
+            onClick={() => menu(!mobile)}
+          >
+            {mobile ? <X /> : <Menu />}
+          </button>
+          <span>
+            Workspace <ChevronRight size={14} /> <b>{page}</b>
+          </span>
+          <button aria-label="Toggle color theme" onClick={() => theme(!light)}>
+            <Sun size={17} />
+          </button>
+        </header>
+        <div className="content">
+          <div className="pagehead">
+            <div>
+              <div className="eyebrow">
+                <i /> SECURITY OPERATIONS
+              </div>
+              <h1>{page === "Overview" ? "Security overview" : page}</h1>
+            </div>
+            {page === "Overview" && newBtn}
+          </div>
+          {error && (
+            <div role="alert" className="alert">
+              {error}
+            </div>
+          )}
+          {page === "Overview" && (
+            <>
+              <section className="hero">
+                <div>
+                  <small className="sectioncode">NEXUS CYBERSHIELD AI</small>
+                  <h2>
+                    Discover. Protect.
+                    <br />
+                    <span>Secure.</span>
+                  </h2>
+                  <p>Repository security, down to the commit.</p>
+                </div>
+                <div className="radar">
+                  <div />
+                  <img src="/shield.png" alt="NEXUS shield" />
+                </div>
+              </section>
+              <div className="metrics">
+                {[
+                  [
+                    ShieldAlert,
+                    "High findings",
+                    latest?.findings.filter((f) => f.severity === "High")
+                      .length,
+                  ],
+                  [
+                    CircleDot,
+                    "Medium findings",
+                    latest?.findings.filter((f) => f.severity === "Medium")
+                      .length,
+                  ],
+                  [Box, "Files analyzed", latest?.files],
+                  [
+                    FolderGit2,
+                    "Repositories audited",
+                    new Set(
+                      audits
+                        .filter((a) => a.status === "complete")
+                        .map((a) => a.repo),
+                    ).size,
+                  ],
+                ].map(([Icon, label, n]) => {
+                  const I = Icon as typeof Shield;
+                  return (
+                    <article key={String(label)}>
+                      <I size={17} />
+                      <span>{String(label)}</span>
+                      <strong>{n === undefined ? "—" : String(n)}</strong>
+                    </article>
+                  );
+                })}
+              </div>
+              <div className="split">
+                <section className="panel">
+                  <div className="panelhead">
+                    <h3>
+                      <History /> Recent audits
+                    </h3>
+                    <button
+                      aria-label="View audit history"
+                      onClick={() => navigate("Audit history")}
+                    >
+                      <ArrowRight />
+                    </button>
+                  </div>
+                  {list(audits.slice(0, 4))}
+                </section>
+                <section className="panel">
+                  <div className="panelhead">
+                    <h3>
+                      <Activity /> Engine status
+                    </h3>
+                  </div>
+                  {[
+                    ["Static scanner", health.scanner],
+                    [session?.provider || "Ollama", health.inference],
+                    ["Audit storage", health.database],
+                  ].map(([k, v]) => (
+                    <div className="status" key={k}>
+                      {k}
+                      <em className={v === "ready" ? "ok" : ""}>
+                        {v || "Checking"}
+                      </em>
+                    </div>
+                  ))}
+                </section>
+              </div>
+            </>
+          )}
+          {page === "New audit" && (
+            <section className="panel form">
+              <h3>
+                <ScanLine /> Audit scope
+              </h3>
+              <label>
+                Repository
+                <select value={repo} onChange={(e) => setRepo(e.target.value)}>
+                  {repos.map((r) => (
+                    <option key={r.name}>{r.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Branch
+                <select
+                  value={branch}
+                  onChange={(e) => setBranch(e.target.value)}
+                >
+                  {branches.map((b) => (
+                    <option key={b}>{b}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Commit
+                <select value={sha} onChange={(e) => setSha(e.target.value)}>
+                  {commits.map((c) => (
+                    <option key={c.sha} value={c.sha}>
+                      {c.sha.slice(0, 8)} · {c.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p>
+                {repos.find((r) => r.name === repo)?.training
+                  ? "Bundled training repository. Findings come from scanning the fixture files."
+                  : "Read-only static analysis of this commit."}{" "}
+                AI usage for the scan is zero.
+              </p>
+              <button
+                className="primary"
+                disabled={!sha || busy}
+                onClick={() =>
+                  act(async () => {
+                    const a = await api<Audit>("audits", "POST", {
+                      repo,
+                      branch,
+                      sha,
+                    });
+                    await refresh();
+                    open(a);
+                  })
+                }
+              >
+                <ScanLine size={17} /> Start audit
+              </button>
+            </section>
+          )}
+          {page === "Repositories" && (
+            <section className="panel form">
+              <h3>
+                <GitBranch /> Repository access
+              </h3>
+              {repos.map((r) => (
+                <div className="status" key={r.name}>
+                  {r.name}
+                  <em>{r.training ? "Training" : "GitHub"}</em>
+                </div>
+              ))}
+              {session?.githubReady ? (
+                <a href="/api/login">Connect GitHub</a>
+              ) : (
+                <p>
+                  Add your GitHub App credentials in .env to connect installed
+                  repositories.
+                </p>
+              )}
+              {session?.user && (
+                <button
+                  onClick={() =>
+                    act(async () => {
+                      await api("logout", "POST");
+                      location.reload();
+                    })
+                  }
+                >
+                  Disconnect GitHub session
+                </button>
+              )}
+            </section>
+          )}
+          {["Audit history", "Reports"].includes(page) && (
+            <section className="panel">
+              <div className="panelhead">
+                <h3>
+                  <FileText />
+                  {page === "Reports" ? "Completed reports" : "All audits"}
+                </h3>
+              </div>
+              {list(
+                page === "Reports"
+                  ? audits.filter((a) => a.status === "complete")
+                  : audits,
+              )}
+            </section>
+          )}
+          {page === "Settings" && (
+            <section className="panel form">
+              <h3>
+                <Settings /> Analyst configuration
+              </h3>
+              <div className="status">
+                Provider <b>{session?.provider}</b>
+              </div>
+              <div className="status">
+                Model <code>{session?.model || "Unconfigured"}</code>
+              </div>
+              <div className="status">
+                Inference <em>{health.inference}</em>
+              </div>
+              <p>
+                Change the provider in the server’s .env file and restart.
+                Explanations use scanner rule descriptions only.
+              </p>
+              <button
+                onClick={() => act(async () => healthSet(await api("health")))}
+              >
+                Refresh health
+              </button>
+            </section>
+          )}
+          {page === "Audit report" && chosen && (
+            <section className="panel form">
+              <h3>
+                <FolderGit2 /> {chosen.repo}
+              </h3>
+              <p>
+                {chosen.branch} · <code>{chosen.sha}</code>
+              </p>
+              <div className="status">
+                {chosen.stage}
+                <em>{chosen.status}</em>
+              </div>
+              <p>
+                {chosen.files} files analyzed / {chosen.inventory} inventoried ·{" "}
+                {chosen.controls.length} applicable checks · {chosen.skipped}{" "}
+                skipped
+              </p>
+              {chosen.limited && (
+                <p>Finding cap reached. Coverage is partial.</p>
+              )}
+              {chosen.status === "running" ? (
+                <button
+                  onClick={() =>
+                    act(async () => {
+                      await api("audits/" + chosen.id + "/cancel", "POST");
+                      await refresh();
+                    })
+                  }
+                >
+                  Cancel audit
+                </button>
+              ) : (
+                <div className="actions">
+                  <button onClick={() => exportReport(chosen)}>
+                    <Download size={16} /> Export JSON
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (confirm("Delete this audit report?"))
+                        act(async () => {
+                          await api("audits/" + chosen.id, "DELETE");
+                          await refresh();
+                          navigate("Audit history");
+                        });
+                    }}
+                  >
+                    Delete audit
+                  </button>
+                </div>
+              )}
+              {chosen.findings.length > 0 && (
+                <>
+                  <label>
+                    Explanation language
+                    <select
+                      value={language}
+                      onChange={(e) => lang(e.target.value)}
+                    >
+                      {["English", "Português", "Español"].map((l) => (
+                        <option key={l}>{l}</option>
+                      ))}
+                    </select>
+                  </label>
+                  {session?.provider === "NVIDIA Nemotron" && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={consent}
+                        onChange={(e) => allow(e.target.checked)}
+                      />{" "}
+                      Allow rule descriptions to be sent to NVIDIA
+                    </label>
+                  )}
+                </>
+              )}
+              {chosen.findings.map((f) => (
+                <article className="finding" key={f.id}>
+                  <small>
+                    {f.severity} · {f.cwe} · {f.classification}
+                  </small>
+                  <h3>{f.title}</h3>
+                  <code>
+                    {f.path}:{f.line} · {f.evidence}
+                  </code>
+                  <p>{f.impact}</p>
+                  <p>
+                    <b>Remediation</b> {f.fix}
+                  </p>
+                  <button
+                    disabled={
+                      busy ||
+                      (session?.provider === "NVIDIA Nemotron" && !consent)
+                    }
+                    onClick={() =>
+                      act(async () => {
+                        const a = await api<{ explanation: string }>(
+                          "audits/" + chosen.id + "/explain",
+                          "POST",
+                          { finding: f.id, language, consent },
+                        );
+                        setAnswers({
+                          ...answers,
+                          [chosen.id + f.id + language]: a.explanation,
+                        });
+                      })
+                    }
+                  >
+                    Explain finding <ArrowRight size={14} />
+                  </button>
+                  {answers[chosen.id + f.id + language] && (
+                    <p>{answers[chosen.id + f.id + language]}</p>
+                  )}
+                </article>
+              ))}
+              {chosen.status === "complete" && !chosen.findings.length && (
+                <p>
+                  <Check size={15} /> No matches in the analyzed files. Other
+                  controls remain untested.
+                </p>
+              )}
+            </section>
+          )}
+          <footer>
+            <Shield size={13} /> NEXUS CyberShield AI{" "}
+            <span>
+              <Clock size={12} /> Local workspace
+            </span>
+          </footer>
+        </div>
+      </main>
+    </div>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);

@@ -1,0 +1,5 @@
+* text=auto
+fixtures/training/** text eol=lf
+*.bundle binary
+*.png binary
+*.bat text eol=crlf
