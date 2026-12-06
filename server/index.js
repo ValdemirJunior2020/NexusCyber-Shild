@@ -8,7 +8,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { analyze, limits, supported } from "./scanner.js";
 import { github, authorize, commits, repositories } from "./github.js";
-import { config, explain } from "./ai.js";
+import { config, explain, summarize } from "./ai.js";
 
 const app = express(),
   port = Number(process.env.PORT || 8792),
@@ -377,6 +377,48 @@ app.delete("/api/audits/:id", (req, res) => {
       : 404,
   );
 });
+app.post(
+  "/api/audits/:id/summary",
+  rateLimit({ windowMs: 60000, limit: 10 }),
+  async (req, res) => {
+    const row = owned.get(req.params.id, req.session.owner);
+    if (!row) return res.sendStatus(404);
+    const report = JSON.parse(row.report);
+    if (report.status !== "complete") return res.sendStatus(409);
+    const { language, consent } = z
+      .object({
+        language: z.enum(["English", "Português", "Español"]),
+        consent: z.boolean(),
+      })
+      .parse(req.body);
+    try {
+      const c = config();
+      if (c.hosted && !consent)
+        return res
+          .status(403)
+          .json({ error: "Allow NVIDIA to receive scan counts first." });
+      const cacheKey = JSON.stringify([c.base, c.model, c.fallback, language]);
+      if (report.summary?.key === cacheKey)
+        return res.json({ explanation: report.summary.text });
+      const explanation = await summarize(report, language, consent);
+      db.prepare(
+        "UPDATE audits SET report=json_set(report,'$.summary',json(?)) WHERE id=? AND owner=?",
+      ).run(
+        JSON.stringify({ key: cacheKey, text: explanation }),
+        report.id,
+        req.session.owner,
+      );
+      res.json({ explanation });
+    } catch {
+      res
+        .status(503)
+        .json({
+          error:
+            "Summary unavailable. Check the model in Settings and try again.",
+        });
+    }
+  },
+);
 app.post(
   "/api/audits/:id/explain",
   rateLimit({ windowMs: 60000, limit: 6 }),

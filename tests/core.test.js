@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { analyze } from "../server/scanner.js";
-import { explain, config } from "../server/ai.js";
+import { explain, config, summarize } from "../server/ai.js";
 import { authorize } from "../server/github.js";
 const scan = (content) => analyze([{ path: "app.js", content }]).findings;
 const finding = scan("const cookie = {httpOnly: false}")[0];
@@ -85,3 +85,35 @@ describe("AI boundary", () => {
 });
 it("denies an unauthenticated GitHub source", async () =>
   await expect(authorize(undefined, "owner/repo")).rejects.toThrow("denied"));
+it("summarizes actual coverage with no source or repository identifiers in the model request", async () => {
+  const mock = vi.fn(async () =>
+    Response.json({
+      message: { content: '{"explanation":"review"}' },
+    }),
+  );
+  const result = await summarize(
+    {
+      repo: "PRIVATE_REPO",
+      files: 2,
+      inventory: 4,
+      skipped: 2,
+      limited: false,
+      controls: ["private-key"],
+      findings: [
+        { rule: "private-key", path: "PRIVATE_PATH", evidence: "SECRET_VALUE" },
+      ],
+    },
+    "English",
+    false,
+    {},
+    mock,
+  );
+  expect(result).toContain("2 of 4 files");
+  const body = JSON.parse(mock.mock.calls[0][1].body);
+  const stats = JSON.parse(body.messages[1].content);
+  expect(stats.analyzed).toBe(2);
+  expect(stats.checks[0]).toMatchObject({ applied: true, matches: 1 });
+  expect(JSON.stringify(body)).not.toMatch(
+    /PRIVATE_REPO|PRIVATE_PATH|SECRET_VALUE/,
+  );
+});

@@ -170,3 +170,50 @@ test("paste a repository from either page and select it for audit", async ({
   await page.getByRole("button", { name: "Use repository" }).click();
   await expect(start).toBeEnabled();
 });
+
+test("saved zero-finding report shows coverage, checks and the automatic analyst readout", async ({
+  page,
+}) => {
+  const audit = {
+    id: "saved",
+    repo: "example/news",
+    branch: "main",
+    sha: "a".repeat(40),
+    date: "2026-12-05T12:00:00Z",
+    status: "complete",
+    stage: "Report ready",
+    files: 48,
+    inventory: 69,
+    skipped: 21,
+    controls: ["private-key", "cookie-httponly"],
+    findings: [],
+    limited: false,
+  };
+  await page.route("**/api/audits", (route) =>
+    route.fulfill({ json: [audit] }),
+  );
+  await page.route("**/api/audits/saved/summary", (route) =>
+    route.fulfill({
+      json: {
+        explanation: "The two applied checks found no matches in 48 files.",
+      },
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: /example\/news/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "No findings detected" }),
+  ).toBeVisible();
+  await expect(page.getByText("70%", { exact: true })).toBeVisible();
+  await expect(page.getByText("48 of 69")).toBeVisible();
+  await expect(page.getByText("Untested", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("The two applied checks found no matches in 48 files."),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 812 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+});

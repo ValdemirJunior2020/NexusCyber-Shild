@@ -21,9 +21,9 @@ Other platforms with Node 24+:
 
 ## Local AI
 
-Start Ollama on this computer and run `ollama pull qwen3:8b` once if needed. If your Ollama service is stopped, run `ollama serve`. Use Settings → Refresh health to confirm the configured model tag is installed. Set OLLAMA_MODEL in .env to use a different installed model. Scans use zero AI tokens. Explain finding makes a request only after you click. English, Brazilian Portuguese and Spanish are supported.
+Start Ollama on this computer and run `ollama pull qwen3:8b` once if needed. If your Ollama service is stopped, run `ollama serve`. Use Settings → Refresh health to confirm the configured model tag is installed. Set OLLAMA_MODEL in .env to use a different installed model. Opening a completed report automatically requests a local Ollama summary, including for older audits and zero findings. The report shows file coverage, skipped files and per-check results even if inference is offline. Static scanning itself uses zero AI tokens. Explain finding requests additional detail on click. English, Brazilian Portuguese and Spanish are supported.
 
-For NVIDIA later, set AI_PROVIDER=nvidia, NVIDIA_API_KEY, NVIDIA_BASE_URL=https://integrate.api.nvidia.com/v1 and NVIDIA_MODEL. Optionally set NVIDIA_FALLBACK_MODEL. Restart the server. Choose a model enabled on your NVIDIA account and confirm it in Settings. No NVIDIA credentials or model entitlement are bundled. Hosted explanations require opt-in. The provider receives the scanner's predefined title, impact and remediation only. No source, paths, repository names, user prompts or GitHub tokens are sent.
+For NVIDIA later, set AI_PROVIDER=nvidia, NVIDIA_API_KEY, NVIDIA_BASE_URL=https://integrate.api.nvidia.com/v1 and NVIDIA_MODEL. Optionally set NVIDIA_FALLBACK_MODEL. Restart the server. Choose a model enabled on your NVIDIA account and confirm it in Settings. No NVIDIA credentials or model entitlement are bundled. Hosted explanations require opt-in. The provider receives aggregate counts and scanner-authored check descriptions for summaries, or predefined title, impact and remediation for a finding. No source, paths, repository names, user prompts or GitHub tokens are sent.
 
 ## Connect an authorized GitHub repository
 

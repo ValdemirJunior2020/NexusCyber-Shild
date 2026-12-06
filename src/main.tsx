@@ -4,7 +4,7 @@ import {
   Activity,
   ArrowRight,
   Box,
-  Check,
+  Sparkles,
   ChevronRight,
   CircleDot,
   Clock,
@@ -27,6 +27,7 @@ import {
 import "./style.css";
 
 type Finding = {
+  rule: string;
   id: string;
   title: string;
   category: string;
@@ -94,6 +95,144 @@ function exportReport(a: Audit) {
   link.download = "cybershield-" + a.sha.slice(0, 8) + ".json";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function ReportResults({
+  audit,
+  provider,
+}: {
+  audit: Audit;
+  provider: string;
+}) {
+  const [language, setLanguage] = useState("English");
+  const [attempt, retry] = useState(0);
+  const [allowed, setAllowed] = useState(false);
+  const [summary, setSummary] = useState({ text: "", error: "" });
+  const hosted = provider === "NVIDIA Nemotron";
+  useEffect(() => {
+    let active = true;
+    setSummary({ text: "", error: "" });
+    if (provider && (!hosted || allowed)) {
+      api<{ explanation: string }>("audits/" + audit.id + "/summary", "POST", {
+        language,
+        consent: hosted && allowed,
+      })
+        .then((data) => {
+          if (active) setSummary({ text: data.explanation, error: "" });
+        })
+        .catch((e) => {
+          if (active) setSummary({ text: "", error: e.message });
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [audit.id, provider, hosted, allowed, language, attempt]);
+  const count = audit.findings.length;
+  const percent = audit.inventory
+    ? Math.round((100 * audit.files) / audit.inventory)
+    : 0;
+  const checks = [
+    ["private-key", "Private key headers"],
+    ["cookie-httponly", "Cookie HttpOnly setting"],
+    ["container-root", "Container runtime user"],
+  ];
+  return (
+    <div className="result-board">
+      <section className={"result-verdict " + (count ? "attention" : "")}>
+        <Shield size={34} />
+        <div>
+          <h2>
+            {count
+              ? count + " finding" + (count === 1 ? "" : "s") + " to review"
+              : "No findings detected"}
+          </h2>
+          <p>
+            {count
+              ? "Review the flagged code and remediation below."
+              : audit.files
+                ? "The applied checks found no matches in the analyzed files."
+                : "No files were analyzed in this audit."}
+          </p>
+        </div>
+      </section>
+      <div className="report-grid">
+        <section className="report-tile">
+          <h3>
+            <Layers /> File coverage
+          </h3>
+          <strong className="coverage-number">{percent}%</strong>
+          <progress
+            aria-label="File coverage"
+            value={audit.files}
+            max={audit.inventory || 1}
+          />
+          <div className="legend-line">
+            <span>Analyzed</span>
+            <b>
+              {audit.files} of {audit.inventory}
+            </b>
+          </div>
+          <div className="legend-line">
+            <span>Skipped</span>
+            <b>{audit.skipped}</b>
+          </div>
+        </section>
+        <section className="report-tile">
+          <h3>
+            <ScanLine /> Security checks
+          </h3>
+          {checks.map(([id, label]) => {
+            const n = audit.findings.filter((f) => f.rule === id).length;
+            const ran = audit.controls.includes(id);
+            return (
+              <div className="legend-line" key={id}>
+                <span>{label}</span>
+                <b className={"chip " + (n ? "warn" : ran ? "clear" : "idle")}>
+                  {n ? n + " flagged" : ran ? "No match" : "Untested"}
+                </b>
+              </div>
+            );
+          })}
+        </section>
+      </div>
+      <section className="analyst-panel">
+        <div className="analyst-heading">
+          <h3>
+            <Sparkles /> {provider || "AI"} summary
+          </h3>
+          <select
+            aria-label="Summary language"
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+          >
+            {["English", "Português", "Español"].map((l) => (
+              <option key={l}>{l}</option>
+            ))}
+          </select>
+        </div>
+        {hosted && !allowed ? (
+          <button onClick={() => setAllowed(true)}>
+            Share scan counts with NVIDIA for a summary
+          </button>
+        ) : (
+          <div aria-live="polite">
+            {summary.text ? (
+              <p>{summary.text}</p>
+            ) : summary.error ? (
+              <>
+                <p>{summary.error}</p>
+                <button onClick={() => retry((n) => n + 1)}>
+                  Retry summary
+                </button>
+              </>
+            ) : (
+              <p>Preparing your summary…</p>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  );
 }
 function App() {
   const [page, go] = useState("Overview"),
@@ -273,7 +412,16 @@ function App() {
                 {new Date(a.date).toLocaleString()}
               </small>
             </span>
-            <em>{a.status}</em>
+            {a.status === "complete" ? (
+              <>
+                <b className={"chip " + (a.findings.length ? "warn" : "clear")}>
+                  {a.findings.length} findings
+                </b>
+                <em>View results</em>
+              </>
+            ) : (
+              <em>{a.status}</em>
+            )}
             <ChevronRight size={16} />
           </button>
         ))}
@@ -483,7 +631,8 @@ function App() {
                 {repos.find((r) => r.name === repo)?.training
                   ? "Bundled training repository. Findings come from scanning the fixture files."
                   : "Read-only static analysis of this commit."}{" "}
-                AI usage for the scan is zero.
+                Ollama summarizes the results when you open the completed
+                report.
               </p>
               <button
                 className="primary"
@@ -573,8 +722,8 @@ function App() {
                 Inference <em>{health.inference}</em>
               </div>
               <p>
-                Change the provider in the server’s .env file and restart.
-                Explanations use scanner rule descriptions only.
+                Change the provider in the server’s .env file and restart. The
+                analyst uses scan counts and scanner rule descriptions.
               </p>
               <button
                 onClick={() => act(async () => healthSet(await api("health")))}
@@ -595,43 +744,17 @@ function App() {
                 {chosen.stage}
                 <em>{chosen.status}</em>
               </div>
-              <p>
-                {chosen.files} files analyzed / {chosen.inventory} inventoried ·{" "}
-                {chosen.controls.length} applicable checks · {chosen.skipped}{" "}
-                skipped
-              </p>
+              {chosen.status === "complete" ? (
+                <ReportResults
+                  key={chosen.id}
+                  audit={chosen}
+                  provider={session?.provider || ""}
+                />
+              ) : (
+                <p>{chosen.files} files analyzed so far</p>
+              )}
               {chosen.limited && (
                 <p>Finding cap reached. Coverage is partial.</p>
-              )}
-              {chosen.status === "running" ? (
-                <button
-                  onClick={() =>
-                    act(async () => {
-                      await api("audits/" + chosen.id + "/cancel", "POST");
-                      await refresh();
-                    })
-                  }
-                >
-                  Cancel audit
-                </button>
-              ) : (
-                <div className="actions">
-                  <button onClick={() => exportReport(chosen)}>
-                    <Download size={16} /> Export JSON
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (confirm("Delete this audit report?"))
-                        act(async () => {
-                          await api("audits/" + chosen.id, "DELETE");
-                          await refresh();
-                          navigate("Audit history");
-                        });
-                    }}
-                  >
-                    Delete audit
-                  </button>
-                </div>
               )}
               {chosen.findings.length > 0 && (
                 <>
@@ -659,7 +782,11 @@ function App() {
                 </>
               )}
               {chosen.findings.map((f) => (
-                <article className="finding" key={f.id}>
+                <article
+                  className="finding"
+                  data-severity={f.severity}
+                  key={f.id}
+                >
                   <small>
                     {f.severity} · {f.cwe} · {f.classification}
                   </small>
@@ -697,11 +824,35 @@ function App() {
                   )}
                 </article>
               ))}
-              {chosen.status === "complete" && !chosen.findings.length && (
-                <p>
-                  <Check size={15} /> No matches in the analyzed files. Other
-                  controls remain untested.
-                </p>
+              {chosen.status === "running" ? (
+                <button
+                  onClick={() =>
+                    act(async () => {
+                      await api("audits/" + chosen.id + "/cancel", "POST");
+                      await refresh();
+                    })
+                  }
+                >
+                  Cancel audit
+                </button>
+              ) : (
+                <div className="actions">
+                  <button onClick={() => exportReport(chosen)}>
+                    <Download size={16} /> Export JSON
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (confirm("Delete this audit report?"))
+                        act(async () => {
+                          await api("audits/" + chosen.id, "DELETE");
+                          await refresh();
+                          navigate("Audit history");
+                        });
+                    }}
+                  >
+                    Delete audit
+                  </button>
+                </div>
               )}
             </section>
           )}

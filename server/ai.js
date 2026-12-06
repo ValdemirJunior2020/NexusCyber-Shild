@@ -26,10 +26,6 @@ export async function explain(
   env = process.env,
   request = fetch,
 ) {
-  const c = config(env);
-  if (c.hosted && (!consent || !c.key || !c.model))
-    throw Error("NVIDIA requires consent, a model and a server-side key.");
-  // Only scanner-authored catalog fields enter inference. Paths, source, tokens and user prompts never enter messages.
   const messages = [
     {
       role: "system",
@@ -47,6 +43,90 @@ export async function explain(
       }),
     },
   ];
+  return infer(messages, consent, env, request);
+}
+
+export async function summarize(
+  report,
+  lang,
+  consent,
+  env = process.env,
+  request = fetch,
+) {
+  const rules = {
+    "private-key": "Private key headers",
+    "cookie-httponly": "HttpOnly explicitly disabled",
+    "container-root": "Explicit root container user",
+  };
+  const stats = {
+    analyzed: report.files,
+    inventoried: report.inventory,
+    skipped: report.skipped,
+    findingCount: report.findings.length,
+    findingLimitReached: report.limited,
+    checks: Object.entries(rules).map(([id, name]) => ({
+      name,
+      applied: report.controls.includes(id),
+      matches: report.findings.filter((f) => f.rule === id).length,
+    })),
+  };
+  const actions = {
+    review: [
+      "Review the highest-severity finding and its code location first.",
+      "Revise primeiro a ocorrência mais grave e o trecho de código indicado.",
+      "Revisa primero el hallazgo más grave y su ubicación en el código.",
+    ],
+    skipped: [
+      "Review which skipped files belong in the next audit.",
+      "Verifique quais arquivos ignorados devem entrar na próxima auditoria.",
+      "Revisa qué archivos omitidos conviene incluir en la próxima auditoría.",
+    ],
+    dependencies: [
+      "Check dependency versions against known advisories in a separate review.",
+      "Compare as versões das dependências com os avisos de segurança em uma revisão separada.",
+      "Compara las versiones de las dependencias con los avisos de seguridad en una revisión aparte.",
+    ],
+    followup: [
+      "Repeat this audit after the next code change to compare findings.",
+      "Repita a auditoria após a próxima alteração para comparar as ocorrências.",
+      "Repite la auditoría tras el próximo cambio para comparar los hallazgos.",
+    ],
+  };
+  const choices = stats.findingCount
+    ? ["review", "followup"]
+    : ["dependencies", "followup"];
+  if (stats.skipped) choices.push("skipped");
+  const selected = await infer(
+    [
+      {
+        role: "system",
+        content:
+          "Prioritize one defensive next step for a beginner based on these observed scan results. Return JSON with the field explanation set to one of these action IDs: " +
+          choices.join(", ") +
+          ". review means review highest severity finding; skipped means review omitted files; dependencies means check dependency advisories separately; followup means rerun after code changes.",
+      },
+      { role: "user", content: JSON.stringify(stats) },
+    ],
+    consent,
+    env,
+    request,
+    choices,
+  );
+  if (!choices.includes(selected)) throw Error("Unsupported summary action.");
+  const index = ["English", "Português", "Español"].indexOf(lang);
+  const { analyzed, inventoried, skipped, findingCount } = stats;
+  const scope = [
+    `The scanner analyzed ${analyzed} of ${inventoried} files and skipped ${skipped}. Findings recorded: ${findingCount}. Next step: `,
+    `A auditoria analisou ${analyzed} de ${inventoried} arquivos e ignorou ${skipped}. Ocorrências registradas: ${findingCount}. Próximo passo: `,
+    `La auditoría analizó ${analyzed} de ${inventoried} archivos y omitió ${skipped}. Hallazgos registrados: ${findingCount}. Siguiente paso: `,
+  ];
+  return scope[index] + actions[selected][index];
+}
+async function infer(messages, consent, env, request, choices) {
+  const c = config(env);
+  if (c.hosted && (!consent || !c.key || !c.model))
+    throw Error("NVIDIA requires consent, a model and a server-side key.");
+  // Only scanner-authored catalog fields enter inference. Paths, source, tokens and user prompts never enter messages.
   const budget = Math.min(
     1500,
     Math.max(100, Number(env.AI_MAX_TOKENS) || 500),
@@ -68,7 +148,16 @@ export async function explain(
             messages,
             stream: false,
             think: false,
-            format: "json",
+            format: {
+              type: "object",
+              properties: {
+                explanation: choices
+                  ? { type: "string", enum: choices }
+                  : { type: "string" },
+              },
+              required: ["explanation"],
+              additionalProperties: false,
+            },
             options: { num_predict: budget },
           };
       const res = await request(
