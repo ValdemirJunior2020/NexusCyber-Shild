@@ -115,6 +115,7 @@ test("GitHub flow with replayed provider responses pins commits, restricts acces
     sha: scope.sha,
     files: 1,
     skipped: 1,
+    skippedFiles: [{ path: "link.js", reason: "Non-regular file (link)" }],
     findings: [{ path: "server.js", line: 1 }],
   });
   const second = await run();

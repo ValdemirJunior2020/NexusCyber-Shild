@@ -33,9 +33,13 @@ The server checks the user's installation inventory, validates the selected SHA 
 
 ## Coverage and interpretation
 
-The built-in scanner matches three patterns: explicit root user in Dockerfiles, HttpOnly disabled in JS/TS, and private key headers in supported text files. A match is evidence of a pattern, subject to manual review of actual runtime configuration. This release does not calculate a synthetic overall security score. A zero count means no matches within scope. It does not verify all OWASP controls.
+The built-in scanner checks explicit root users in Dockerfiles, disabled HttpOnly in JS/TS, private key headers and recognized GitHub, npm and Stripe token patterns. Evidence for token matches is redacted. Supported text now includes PowerShell, batch, shell, HTML, CSS, Markdown and .gitignore. Each new report lists skipped paths and reasons. Historical reports retain their original counts.
 
-Audits are bounded to 80 supported files, 64 KiB per file and 1 MiB aggregate source. The report identifies inventoried, analyzed and skipped files, applicable controls, finding caps and the exact commit. Up to two audits run concurrently and one per owner. Each owner can retain 50 reports. Job state is saved as work progresses. Cancellation stops pending retrieval. Server restart marks unfinished jobs interrupted. Raw Git blobs stay in memory. SQLite retains normalized findings, canonical evidence, paths and commit identifiers; protect the data directory. Use Delete audit to remove a report.
+ESLint uses three built-in rules for JavaScript and JSX: duplicate object keys, duplicate switch cases and unreachable statements. CyberShield reads source as text, disables inline rule overrides and uses only its own configuration. Files ESLint cannot parse are listed separately.
+
+Select **Check npm advisories with OSV** on New audit to send eligible package names and exact versions to api.osv.dev. This feature reads npm v2/v3 package-lock.json and npm-shrinkwrap.json, prioritizes these files when enabled, and checks up to 500 unique package versions. The report lists advisory IDs, affected lockfiles, checked counts and incomplete coverage. No package installation is performed. A match is evidence of a pattern, subject to manual review of actual runtime configuration. This release does not calculate a synthetic overall security score. A zero count means no matches within scope. It does not verify all OWASP controls.
+
+Audits are bounded to 80 supported files, 64 KiB per file (512 KiB for npm lockfiles) and 1 MiB aggregate source. The report identifies inventoried, analyzed and skipped files, applicable controls, finding caps and the exact commit. Up to two audits run concurrently and one per owner. Each owner can retain 50 reports. Job state is saved as work progresses. Cancellation stops pending retrieval. Server restart marks unfinished jobs interrupted. Raw Git blobs stay in memory. SQLite retains normalized findings, canonical evidence, paths and commit identifiers; protect the data directory. Use Delete audit to remove a report.
 
 GitHub audit history is keyed to the signed-in GitHub ID. Local training reports belong to a browser session. Session cookies are HTTP-only and expire after eight hours. A hashed training-session identifier in SQLite preserves training access across local server restarts until expiry. GitHub access tokens stay in memory. Export training reports before ending a session. SQLite is suitable for this local single-process release.
 
@@ -51,7 +55,7 @@ If Chromium is already installed set CHROMIUM_PATH to its executable. Browser te
 
 ## Release scope
 
-This is the local Phase 1 release. External scanner integrations, dependency advisories, a broader ruleset, score methodology, compliance assessment, commit comparisons, PDF/CSV/SARIF, team management, production queueing and hosted deployments are pending. The application includes JSON export, fixture-based tests, browser-isolation checks and graceful handling of unavailable inference. Do not expose this local service as a public multi-tenant deployment. Production work includes a worker queue and isolation, durable authentication, quotas and retention policies, deployment-specific tests, and verified HTTPS routing.
+This is the local Phase 1 release. Additional scanner integrations, support for more package ecosystems, a broader ruleset, score methodology, compliance assessment, commit comparisons, PDF/CSV/SARIF, team management, production queueing and hosted deployments are pending. The application includes JSON export, fixture-based tests, browser-isolation checks and graceful handling of unavailable inference. Do not expose this local service as a public multi-tenant deployment. Production work includes a worker queue and isolation, durable authentication, quotas and retention policies, deployment-specific tests, and verified HTTPS routing.
 
 
 ### Local verification record

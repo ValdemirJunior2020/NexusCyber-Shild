@@ -4,6 +4,10 @@ cd /d "%~dp0"
 where node >nul 2>&1 || goto :node
 node -e "process.exit(Number(process.versions.node.split('.')[0]) >= 24 ? 0 : 1)" || goto :node
 if not exist .env copy .env.example .env >nul
+if not exist node_modules\eslint\package.json (
+  call npm ci
+  if errorlevel 1 goto :failed
+)
 if not exist node_modules\.bin\vite.cmd (
   call npm ci
   if errorlevel 1 goto :failed

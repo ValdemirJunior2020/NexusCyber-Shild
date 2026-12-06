@@ -1,6 +1,22 @@
 import { createHash } from "node:crypto";
 
+import { isNpmLock } from "./dependencies.js";
 const rules = [
+  {
+    id: "credential-token",
+    title: "Possible credential in source",
+    category: "Secrets",
+    severity: "High",
+    cwe: "CWE-798",
+    applies: () => true,
+    match:
+      /\b(?:gh[pousr]_[A-Za-z0-9]{36}|npm_[A-Za-z0-9]{36}|sk_live_[A-Za-z0-9]{24,})\b/,
+    evidence: "[credential pattern redacted]",
+    fix: "Verify the match privately, rotate any active credential and remove it from source.",
+    impact:
+      "An exposed active token may grant access under the token owner's permissions.",
+  },
+
   {
     id: "container-root",
     title: "Container explicitly runs as root",
@@ -43,9 +59,19 @@ const rules = [
 ];
 export const limits = { files: 80, bytes: 65536, total: 1048576 };
 export const supported = (p) =>
-  /\.(?:[cm]?[jt]sx?|pem|key|env|conf|ya?ml|json|txt|py|rb|go|java|php)$|(?:^|\/)(?:Dockerfile(?:\.[\w-]+)?|\.env(?:\.[\w-]+)?)$/i.test(
+  /\.(?:[cm]?[jt]sx?|pem|key|env|conf|ya?ml|json|txt|ps1|psm1|bat|cmd|html?|css|md|sh|py|rb|go|java|php)$|(?:^|\/)(?:\.gitignore|Dockerfile(?:\.[\w-]+)?|\.env(?:\.[\w-]+)?)$/i.test(
     p,
   );
+export function skipReason(blob, count, bytes) {
+  if (!["100644", "100755"].includes(blob.mode))
+    return "Non-regular file (link)";
+  if (!supported(blob.path)) return "Unsupported file type";
+  const cap = isNpmLock(blob.path) ? 524288 : limits.bytes;
+  if (blob.size > cap) return "Exceeds " + cap / 1024 + " KiB file limit";
+  if (count >= limits.files) return "80-file audit limit";
+  if (bytes + blob.size > limits.total) return "1 MiB audit limit";
+  return "";
+}
 export function analyze(files) {
   const findings = [],
     controls = new Set();
@@ -54,7 +80,11 @@ export function analyze(files) {
     for (const rule of rules.filter((r) => r.applies(path))) {
       controls.add(rule.id);
       for (const [index, line] of lines.entries()) {
-        if (!rule.match.test(line) || /^\s*(?:\/\/|\*|#)/.test(line)) continue;
+        if (
+          !rule.match.test(line) ||
+          (rule.category !== "Secrets" && /^\s*(?:\/\/|\*|#)/.test(line))
+        )
+          continue;
         const { id, title, category, severity, cwe, evidence, fix, impact } =
           rule;
         findings.push({

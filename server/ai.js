@@ -57,6 +57,9 @@ export async function summarize(
     "private-key": "Private key headers",
     "cookie-httponly": "HttpOnly explicitly disabled",
     "container-root": "Explicit root container user",
+    "credential-token": "Credential token patterns",
+    "eslint-bugs": "ESLint bug checks",
+    osv: "npm advisory matches",
   };
   const stats = {
     analyzed: report.files,

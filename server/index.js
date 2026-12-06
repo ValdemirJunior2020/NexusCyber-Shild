@@ -1,4 +1,6 @@
 import "dotenv/config";
+import { checkJavaScript } from "./bugs.js";
+import { dependencyReview, isNpmLock } from "./dependencies.js";
 import express from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
@@ -6,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { analyze, limits, supported } from "./scanner.js";
+import { analyze, skipReason, supported } from "./scanner.js";
 import { github, authorize, commits, repositories } from "./github.js";
 import { config, explain, summarize } from "./ai.js";
 
@@ -244,12 +246,13 @@ app.get("/api/refs", async (req, res) => {
   );
 });
 const scope = z.object({
+  checkDependencies: z.boolean().default(false),
   repo: name,
   branch: z.string().min(1).max(255),
   sha: z.string().regex(/^[0-9a-f]{40}$/),
 });
 app.post("/api/audits", async (req, res) => {
-  const { repo, branch, sha } = scope.parse(req.body),
+  const { repo, branch, sha, checkDependencies } = scope.parse(req.body),
     { owner, token } = req.session;
   if (repo === fixture) {
     if (branch !== "main" || sha !== fixtureSha) return res.sendStatus(400);
@@ -280,6 +283,7 @@ app.post("/api/audits", async (req, res) => {
     files: 0,
     inventory: 0,
     skipped: 0,
+    skippedFiles: [],
     findings: [],
     controls: [],
     limited: false,
@@ -299,6 +303,8 @@ app.post("/api/audits", async (req, res) => {
             path,
             content: readFileSync(new URL(path, fixtureDir), "utf8"),
           });
+        else
+          report.skippedFiles.push({ path, reason: "Unsupported file type" });
       }
     } else {
       const get = (path) =>
@@ -310,23 +316,30 @@ app.post("/api/audits", async (req, res) => {
           "GitHub returned a partial tree. Choose a smaller repository.",
         );
       const blobs = tree.tree.filter((b) => b.type === "blob");
+      if (checkDependencies)
+        blobs.sort(
+          (a, b) => Number(isNpmLock(b.path)) - Number(isNpmLock(a.path)),
+        );
       report.inventory = blobs.length;
       for (const b of blobs) {
-        if (
-          !["100644", "100755"].includes(b.mode) ||
-          !supported(b.path) ||
-          b.size > limits.bytes ||
-          files.length >= limits.files ||
-          bytes + b.size > limits.total
-        )
+        const reason = skipReason(b, files.length, bytes);
+        if (reason) {
+          report.skippedFiles.push({ path: b.path, reason });
           continue;
+        }
         report.stage = "Reading selected files";
-        save(owner, report);
+        save(owner, { ...report, skippedFiles: [] });
         const blob = await get("/git/blobs/" + b.sha);
         if (blob.encoding !== "base64" || blob.size !== b.size)
           throw Error("Unexpected GitHub blob format.");
         const buf = Buffer.from(blob.content, "base64");
-        if (buf.includes(0)) continue;
+        if (buf.includes(0)) {
+          report.skippedFiles.push({
+            path: b.path,
+            reason: "Binary or NUL-encoded content",
+          });
+          continue;
+        }
         bytes += buf.length;
         files.push({ path: b.path, content: buf.toString("utf8") });
         report.files = files.length;
@@ -335,10 +348,45 @@ app.post("/api/audits", async (req, res) => {
     controller.signal.throwIfAborted();
     report.files = files.length;
     report.skipped = report.inventory - files.length;
-    Object.assign(report, analyze(files), {
-      stage: "Report ready",
-      status: "complete",
-    });
+    Object.assign(report, analyze(files));
+    const bugs = checkJavaScript(files, 500 - report.findings.length);
+    report.findings.push(...bugs.findings);
+    report.limited ||= bugs.limited;
+    if (bugs.checked) report.controls.push("eslint-bugs");
+    report.javascript = { checked: bugs.checked, unparsed: bugs.unparsed };
+    report.stage = "Checking dependency advisories";
+    save(owner, report);
+    report.dependencies = await dependencyReview(
+      files,
+      checkDependencies,
+      controller.signal,
+    );
+    for (const match of report.dependencies.matches) {
+      if (report.findings.length >= 500) {
+        report.limited = true;
+        break;
+      }
+      report.findings.push({
+        id: randomUUID(),
+        rule: "osv",
+        title: "Locked dependency has a matching advisory",
+        category: "Dependencies",
+        severity: "Review",
+        cwe: "",
+        path: match.paths[0],
+        line: null,
+        engine: "OSV",
+        evidence:
+          match.name + "@" + match.version + " · " + match.ids.join(", "),
+        impact:
+          "The locked version matches a known advisory. Review its use and applicability.",
+        fix: "Review the linked advisories, update the lockfile to a fixed version where available and rerun tests.",
+        classification: "Advisory match",
+      });
+    }
+    if (report.dependencies.checked) report.controls.push("osv");
+    controller.signal.throwIfAborted();
+    Object.assign(report, { stage: "Report ready", status: "complete" });
   } catch (e) {
     report.status = controller.signal.aborted ? "cancelled" : "failed";
     report.stage = controller.signal.aborted
@@ -410,12 +458,10 @@ app.post(
       );
       res.json({ explanation });
     } catch {
-      res
-        .status(503)
-        .json({
-          error:
-            "Summary unavailable. Check the model in Settings and try again.",
-        });
+      res.status(503).json({
+        error:
+          "Summary unavailable. Check the model in Settings and try again.",
+      });
     }
   },
 );

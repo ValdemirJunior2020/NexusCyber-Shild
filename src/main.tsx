@@ -33,7 +33,7 @@ type Finding = {
   category: string;
   severity: string;
   path: string;
-  line: number;
+  line: number | null;
   evidence: string;
   fix: string;
   impact: string;
@@ -52,6 +52,19 @@ type Audit = {
   inventory: number;
   skipped: number;
   limited: boolean;
+  skippedFiles?: { path: string; reason: string }[];
+  javascript?: { checked: number; unparsed: string[] };
+  dependencies?: {
+    status: string;
+    checked: number;
+    notes: string[];
+    matches: {
+      name: string;
+      version: string;
+      ids: string[];
+      paths: string[];
+    }[];
+  };
   controls: string[];
   findings: Finding[];
 };
@@ -135,6 +148,12 @@ function ReportResults({
     ["private-key", "Private key headers"],
     ["cookie-httponly", "Cookie HttpOnly setting"],
     ["container-root", "Container runtime user"],
+    ...(audit.skippedFiles
+      ? [
+          ["credential-token", "Credential token patterns"],
+          ["eslint-bugs", "JavaScript bug checks"],
+        ]
+      : []),
   ];
   return (
     <div className="result-board">
@@ -172,10 +191,28 @@ function ReportResults({
               {audit.files} of {audit.inventory}
             </b>
           </div>
-          <div className="legend-line">
-            <span>Skipped</span>
-            <b>{audit.skipped}</b>
-          </div>
+          {audit.skipped ? (
+            <details className="skip-list">
+              <summary>Skipped files ({audit.skipped})</summary>
+              {audit.skippedFiles ? (
+                <ul>
+                  {audit.skippedFiles.map((f) => (
+                    <li key={f.path}>
+                      <code>{f.path}</code> · {f.reason}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>
+                  Run a new audit to record the skipped filenames and reasons.
+                </p>
+              )}
+            </details>
+          ) : (
+            <div className="legend-line">
+              Skipped <b>0</b>
+            </div>
+          )}
         </section>
         <section className="report-tile">
           <h3>
@@ -195,6 +232,60 @@ function ReportResults({
           })}
         </section>
       </div>
+      {audit.javascript && (
+        <section className="report-tile">
+          <h3>ESLint</h3>
+          <p>
+            {audit.javascript.checked} JavaScript files checked for duplicate
+            keys, duplicate cases and unreachable code.
+          </p>
+          {!!audit.javascript.unparsed.length && (
+            <details className="skip-list">
+              <summary>
+                Could not parse ({audit.javascript.unparsed.length})
+              </summary>
+              <ul>
+                {audit.javascript.unparsed.map((p) => (
+                  <li key={p}>{p}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </section>
+      )}
+      {audit.dependencies && (
+        <section className="report-tile">
+          <h3>Dependency advisories · OSV</h3>
+          <p>
+            {audit.dependencies.status} · {audit.dependencies.checked} package
+            versions checked · {audit.dependencies.matches.length} affected
+            versions
+          </p>
+          {audit.dependencies.notes.map((n) => (
+            <p key={n}>{n}</p>
+          ))}
+          {audit.dependencies.matches.map((m) => (
+            <details className="skip-list" key={m.name + "@" + m.version}>
+              <summary>
+                {m.name}@{m.version} · {m.ids.length} advisories
+              </summary>
+              <p>{m.paths.join(", ")}</p>
+              {m.ids.map((id) => (
+                <a
+                  key={id}
+                  href={
+                    "https://osv.dev/vulnerability/" + encodeURIComponent(id)
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {id}{" "}
+                </a>
+              ))}
+            </details>
+          ))}
+        </section>
+      )}
       <section className="analyst-panel">
         <div className="analyst-heading">
           <h3>
@@ -253,6 +344,7 @@ function App() {
     [language, lang] = useState("English"),
     [consent, allow] = useState(false),
     [answers, setAnswers] = useState<Record<string, string>>({});
+  const [checkDependencies, setCheckDependencies] = useState(false);
   const [repoLink, setRepoLink] = useState("");
   function chooseRepository(name: string) {
     if (name !== repo) {
@@ -627,6 +719,15 @@ function App() {
                   ))}
                 </select>
               </label>
+              <label className="advisory-opt">
+                <input
+                  type="checkbox"
+                  checked={checkDependencies}
+                  onChange={(e) => setCheckDependencies(e.target.checked)}
+                />{" "}
+                Check npm advisories with OSV (shares eligible package names and
+                versions)
+              </label>
               <p>
                 {repos.find((r) => r.name === repo)?.training
                   ? "Bundled training repository. Findings come from scanning the fixture files."
@@ -643,6 +744,7 @@ function App() {
                       repo,
                       branch,
                       sha,
+                      checkDependencies,
                     });
                     await refresh();
                     open(a);
@@ -792,7 +894,8 @@ function App() {
                   </small>
                   <h3>{f.title}</h3>
                   <code>
-                    {f.path}:{f.line} · {f.evidence}
+                    {f.path}
+                    {f.line ? ":" + f.line : ""} · {f.evidence}
                   </code>
                   <p>{f.impact}</p>
                   <p>

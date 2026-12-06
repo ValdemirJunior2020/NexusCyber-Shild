@@ -656,3 +656,28 @@ footer span {
     flex-wrap: wrap;
   }
 }
+
+.skip-list {
+  margin-top: 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.skip-list summary {
+  cursor: pointer;
+  color: var(--cyan);
+  font-weight: 600;
+}
+.skip-list ul {
+  max-height: 16rem;
+  overflow: auto;
+  padding: 8px 0;
+}
+.skip-list li {
+  padding: 5px 0;
+  border-bottom: 1px solid var(--edge);
+}
+.form label.advisory-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
