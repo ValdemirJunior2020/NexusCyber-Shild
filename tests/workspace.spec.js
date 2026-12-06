@@ -129,3 +129,44 @@ test("GitHub flow with replayed provider responses pins commits, restricts acces
     .poll(async () => (await report(second)).status)
     .toBe("cancelled");
 });
+
+test("paste a repository from either page and select it for audit", async ({
+  page,
+}) => {
+  const name = "ValdemirJunior2020/the-good-Side";
+  await page.route("**/api/repos", (route) =>
+    route.fulfill({
+      json: [
+        { name: "training/session-service", branch: "main", training: true },
+        { name, branch: "main" },
+      ],
+    }),
+  );
+  await page.route("**/api/refs?**", (route) =>
+    route.fulfill({
+      json: new URL(route.request().url()).searchParams.has("branch")
+        ? [{ sha: "b".repeat(40), title: "Selected commit" }]
+        : ["main"],
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Repositories", exact: true }).click();
+  await page
+    .getByLabel("GitHub repository link")
+    .fill("https://github.com/" + name + ".git");
+  await page.getByRole("button", { name: "Use repository" }).click();
+  await expect(
+    page.getByRole("combobox", { name: "Repository", exact: true }),
+  ).toHaveValue(name);
+  const start = page.getByRole("button", { name: "Start audit" });
+  await expect(start).toBeEnabled();
+  await page
+    .getByLabel("GitHub repository link")
+    .fill("https://example.org/a/b");
+  await page.getByRole("button", { name: "Use repository" }).click();
+  await expect(page.getByRole("alert")).toContainText("Paste a GitHub");
+  await expect(start).toBeDisabled();
+  await page.getByLabel("GitHub repository link").fill(name);
+  await page.getByRole("button", { name: "Use repository" }).click();
+  await expect(start).toBeEnabled();
+});

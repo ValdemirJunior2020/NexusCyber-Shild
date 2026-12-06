@@ -114,6 +114,60 @@ function App() {
     [language, lang] = useState("English"),
     [consent, allow] = useState(false),
     [answers, setAnswers] = useState<Record<string, string>>({});
+  const [repoLink, setRepoLink] = useState("");
+  function chooseRepository(name: string) {
+    if (name !== repo) {
+      setBranch("");
+      setSha("");
+      setCommits([]);
+      setBranches([]);
+    }
+    setRepo(name);
+    setRepoLink("");
+    navigate("New audit");
+  }
+  const linkForm = (
+    <form
+      className="repository-link"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const match = repoLink
+          .trim()
+          .match(
+            /^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+?)\/?(?:[?#].*)?$/i,
+          );
+        if (!match)
+          return err("Paste a GitHub repository URL or owner/repository.");
+        const name = match[1].replace(/\.git$/i, "").toLowerCase();
+        const selected = repos.find(
+          (r) => !r.training && r.name.toLowerCase() === name,
+        );
+        if (!selected)
+          return err(
+            session?.user
+              ? "This repository is unavailable. Check its link and your GitHub App repository access."
+              : "Connect GitHub from Repositories to use this link.",
+          );
+        chooseRepository(selected.name);
+      }}
+    >
+      <label>
+        GitHub repository link
+        <input
+          type="text"
+          placeholder="https://github.com/owner/repository"
+          value={repoLink}
+          onChange={(e) => {
+            setRepoLink(e.target.value);
+            err("");
+          }}
+        />
+      </label>
+      <button type="submit" disabled={!repoLink.trim() || !repos.length}>
+        Use repository
+      </button>
+    </form>
+  );
   const refresh = async () => setAudits(await api<Audit[]>("audits"));
   useEffect(() => {
     (async () => {
@@ -392,9 +446,13 @@ function App() {
               <h3>
                 <ScanLine /> Audit scope
               </h3>
+              {linkForm}
               <label>
                 Repository
-                <select value={repo} onChange={(e) => setRepo(e.target.value)}>
+                <select
+                  value={repo}
+                  onChange={(e) => chooseRepository(e.target.value)}
+                >
                   {repos.map((r) => (
                     <option key={r.name}>{r.name}</option>
                   ))}
@@ -429,7 +487,7 @@ function App() {
               </p>
               <button
                 className="primary"
-                disabled={!sha || busy}
+                disabled={!sha || busy || Boolean(repoLink.trim())}
                 onClick={() =>
                   act(async () => {
                     const a = await api<Audit>("audits", "POST", {
@@ -451,10 +509,16 @@ function App() {
               <h3>
                 <GitBranch /> Repository access
               </h3>
+              {linkForm}
               {repos.map((r) => (
                 <div className="status" key={r.name}>
                   {r.name}
-                  <em>{r.training ? "Training" : "GitHub"}</em>
+                  <button
+                    onClick={() => chooseRepository(r.name)}
+                    aria-label={"Audit " + r.name}
+                  >
+                    Audit
+                  </button>
                 </div>
               ))}
               {session?.githubReady ? (
